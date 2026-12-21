@@ -463,7 +463,9 @@ function showEta(v, i) {
   if (!best || bd > NEAR) { setStop(null); el.textContent = TU[v.trip] ? 'Stannar inte nära dig på resten av turen.' : 'Inga tider för den här turen just nu.'; return; }
   const s = ST.stops[best.stop], min = Math.round((best.t - now) / 60), walk = Math.max(1, Math.round(bd / 80));
   setStop([s[1], s[2]], i.color);
-  el.innerHTML = `<b>${min <= 0 ? 'Nu' : 'Om ' + min + ' min'}</b> (${hm(best.t)}) vid ${esc(s[0])} · ${bd < 1000 ? Math.round(bd / 10) * 10 + ' m' : (bd / 1000).toFixed(1).replace('.', ',') + ' km'}, ${walk} min att gå`;
+  const far = bd < 1000 ? Math.round(bd / 10) * 10 + ' m' : (bd / 1000).toFixed(1).replace('.', ',') + ' km';
+  el.innerHTML = `<b>${min <= 0 ? 'Är vid din hållplats nu' : 'Är vid din hållplats om ' + min + ' min'}</b> (${hm(best.t)})<br>`
+    + `${esc(s[0])}, ${far} från dig (${walk} min att gå)${bd > 600 ? ', närmaste hållplatsen på linjen' : ''}`;
 }
 function setFollow(on) { follow = on; $('dFollow').textContent = on ? 'Följer' : 'Följ'; $('dFollow').setAttribute('aria-pressed', on); }
 $('dClose').onclick = () => select(null);
