@@ -70,6 +70,10 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-o
 .dtext{flex:1}
 .dtext .h{font-size:17px;font-weight:600;line-height:1.25}
 .dtext .s{font-size:15px;color:var(--dim);margin-top:2px;font-variant-numeric:tabular-nums}
+.dtext .eta{color:var(--ink);margin-top:4px}
+.eta b{font-weight:600}
+.eta button{font-size:15px;font-weight:600;min-height:44px;margin:-10px 0}
+.stopdot{width:14px;height:14px;border-radius:7px;background:#fff;border:4px solid var(--c);box-shadow:0 1px 4px #0006}
 .dbtns{display:flex;flex-direction:column;align-items:flex-end}
 .dbtns button{min-height:44px;min-width:44px;font-size:15px;font-weight:600}
 .close{width:30px;height:30px;border-radius:15px;background:var(--fill);color:var(--dim);display:grid;place-items:center;font-size:15px;font-weight:700}
@@ -126,7 +130,7 @@ h2{margin:22px 16px 7px;font-size:13px;font-weight:400;text-transform:uppercase;
   <div class="chips" id="chips" role="toolbar" aria-label="Välj linjer"></div>
   <div class="detail" id="detail">
     <div class="big" id="dBadge"></div>
-    <div class="dtext"><div class="h" id="dHead"></div><div class="s" id="dSub"></div></div>
+    <div class="dtext"><div class="h" id="dHead"></div><div class="s" id="dSub"></div><div class="s eta" id="dEta"></div></div>
     <div class="dbtns">
       <span class="closewrap"><button class="close" id="dClose" aria-label="Stäng">✕</button></span>
       <button id="dFollow">Följ</button>
@@ -166,8 +170,9 @@ h2{margin:22px 16px 7px;font-size:13px;font-weight:400;text-transform:uppercase;
 'use strict';
 const OP = 'krono';
 const RT_URL = k => `https://opendata.samtrafiken.se/gtfs-rt/${OP}/VehiclePositions.pb?key=${encodeURIComponent(k)}`;
+const TU_URL = k => `https://opendata.samtrafiken.se/gtfs-rt/${OP}/TripUpdates.pb?key=${encodeURIComponent(k)}`;
 const ST_URL = k => `https://opendata.samtrafiken.se/gtfs/${OP}/${OP}.zip?key=${encodeURIComponent(k)}`;
-const POLL = 15000, OLD = 120, GONE = 600, ST_MAX_AGE = 7 * 864e5;
+const ST_VER = 2, NEAR = 2000, POLL = 15000, OLD = 120, GONE = 600, ST_MAX_AGE = 7 * 864e5;
 const $ = id => document.getElementById(id);
 const LS = {get: (k, d) => { try { const v = localStorage.getItem('bussar-' + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
             set: (k, v) => { try { localStorage.setItem('bussar-' + k, JSON.stringify(v)); } catch (_) {} }};
@@ -206,6 +211,30 @@ function parseFeed(buf) {
     if (o.lat != null && o.lon != null && (o.lat || o.lon)) out.push(o);
   });
   return {ts: headerTs, vehicles: out};
+}
+
+function parseTU(buf) {
+  const b = new Uint8Array(buf), out = {};
+  const str = r => td.decode(b.subarray(r[0], r[1]));
+  fields(b, 0, b.length, (f, v) => {
+    if (f !== 2) return;
+    fields(b, v[0], v[1], (g, x) => {
+      if (g !== 3) return;
+      let trip = ''; const st = [];
+      fields(b, x[0], x[1], (h, y) => {
+        if (h === 1) fields(b, y[0], y[1], (k, z) => { if (k === 1) trip = str(z); });
+        if (h === 2) { const u = {stop: '', t: 0, skip: false};
+          fields(b, y[0], y[1], (k, z) => {
+            if (k === 4) u.stop = str(z);
+            if (k === 5) u.skip = z === 1;
+            if ((k === 2 && !u.t) || k === 3) fields(b, z[0], z[1], (q, w) => { if (q === 2 && (k === 2 || !u.t)) u.t = w; });
+          });
+          if (!u.skip && u.t) st.push(u); }
+      });
+      if (trip) out[trip] = st;
+    });
+  });
+  return out;
 }
 
 /* ---------- zip + csv för linjedata ---------- */
@@ -259,8 +288,10 @@ async function loadStatic(force) {
   const key = LS.get('kst', '');
   if (!key || stLoading) return stLoading;
   const lastTry = LS.get('sttry', 0);
-  if (!force && ST && Date.now() - ST.at < ST_MAX_AGE) return;
-  if (!force && Date.now() - lastTry < 6 * 3600e3) return;  // högst var sjätte timme vid fel, sparar månadskvoten
+  const fresh = ST && ST.v === ST_VER;
+  if (!force && fresh && Date.now() - ST.at < ST_MAX_AGE) return;
+  if (!force && fresh && Date.now() - lastTry < 6 * 3600e3) return;
+  if (!force && !fresh && Date.now() - lastTry < 10 * 60e3) return;  // högst var sjätte timme vid fel, sparar månadskvoten
   LS.set('sttry', Date.now());
   stLoading = (async () => {
     note('Hämtar linjedata…');
@@ -271,15 +302,15 @@ async function loadStatic(force) {
     csv(files['routes.txt'], ['route_id', 'route_short_name', 'route_long_name', 'route_color', 'route_text_color', 'route_type'], c => { routes[c[0]] = c.slice(1); });
     csv(files['trips.txt'], ['trip_id', 'route_id', 'trip_headsign', 'direction_id'], c => { trips[c[0]] = c.slice(1); });
     // Kronoberg saknar trip_headsign, så destinationen tas från skylten vid första hållplatsen, annars sista hållplatsen
-    csv(files['stops.txt'], ['stop_id', 'stop_name'], c => { stops[c[0]] = c[1]; });
+    csv(files['stops.txt'], ['stop_id', 'stop_name', 'stop_lat', 'stop_lon'], c => { stops[c[0]] = [c[1], +c[2], +c[3]]; });
     csv(files['stop_times.txt'], ['trip_id', 'stop_sequence', 'stop_headsign', 'stop_id'], c => {
       const q = +c[1], f = first[c[0]], l = last[c[0]];
       if (c[2] && (!f || q < f[0])) first[c[0]] = [q, c[2]];
       if (!l || q > l[0]) last[c[0]] = [q, c[3]];
     });
-    for (const id in trips) if (!trips[id][1]) trips[id][1] = (first[id] && first[id][1]) || (last[id] && stops[last[id][1]]) || '';
+    for (const id in trips) if (!trips[id][1]) trips[id][1] = (first[id] && first[id][1]) || (last[id] && stops[last[id][1]] && stops[last[id][1]][0]) || '';
     if (!Object.keys(trips).length) throw new Error('Linjedatan saknade turer');
-    ST = {at: Date.now(), routes, trips};
+    ST = {v: ST_VER, at: Date.now(), routes, trips, stops};
     await idb.set('static', ST).catch(() => {});
     note('');
     render();
@@ -383,7 +414,7 @@ function fitLine(l) {
 
 /* ---------- vald buss ---------- */
 function select(id) {
-  selId = id; if (!id) setFollow(false);
+  selId = id; if (!id) { setFollow(false); setStop(null); } else if (myPos) loadTU();
   $('panel').classList.toggle('sel', !!id);
   render(); setPanelPad();
 }
@@ -396,6 +427,44 @@ function showDetail(rec) {
   if (v.speed != null) parts.push(Math.round(v.speed * 3.6) + ' km/h');
   if (v.ts) parts.push(agoText(Date.now() / 1000 - v.ts));
   $('dSub').textContent = parts.join(' · ');
+  showEta(v, i);
+}
+
+/* ---------- när når bussen mig? ---------- */
+let myPos = null, TU = null, tuAt = 0, tuBusy = false, stopMarker = null, etaMsg = '';
+async function loadTU(force) {
+  const key = LS.get('krt', '');
+  if (!key || tuBusy || (!force && Date.now() - tuAt < 30000)) return;
+  tuBusy = true;
+  try {
+    const r = await fetch(TU_URL(key), {cache: 'no-store'});
+    if (!r.ok) throw new Error(httpMsg(r.status, 'Tider'));
+    TU = parseTU(await r.arrayBuffer()); tuAt = Date.now(); etaMsg = '';
+  } catch (e) { etaMsg = errText(e); }
+  finally { tuBusy = false; }
+  tick();
+}
+function dist(a, b) { const R = 6371e3, r = Math.PI / 180, x = (b[1] - a[1]) * r * Math.cos((a[0] + b[0]) / 2 * r), y = (b[0] - a[0]) * r; return Math.hypot(x, y) * R; }
+function hm(t) { return new Date(t * 1000).toLocaleTimeString('sv-SE', {hour: '2-digit', minute: '2-digit'}); }
+function setStop(ll, color) {
+  if (!ll) { if (stopMarker) { stopMarker.remove(); stopMarker = null; } return; }
+  const icon = L.divIcon({className: '', html: `<div class="stopdot" style="--c:${color}"></div>`, iconSize: [14, 14]});
+  if (!stopMarker) stopMarker = L.marker(ll, {icon, interactive: false, zIndexOffset: 500}).addTo(map);
+  else { stopMarker.setLatLng(ll); stopMarker.setIcon(icon); }
+}
+function showEta(v, i) {
+  const el = $('dEta');
+  if (!myPos) { setStop(null); el.innerHTML = '<button type="button" id="etaBtn">När är den hos mig?</button>'; $('etaBtn').onclick = () => $('locate').click(); return; }
+  if (!ST || !ST.stops) { setStop(null); el.textContent = 'Väntar på linjedata…'; return; }
+  if (!TU) { setStop(null); el.textContent = etaMsg || 'Räknar…'; loadTU(); return; }
+  loadTU();
+  const now = Date.now() / 1000, left = (TU[v.trip] || []).filter(u => u.t > now - 30 && ST.stops[u.stop]);
+  let best = null, bd = Infinity;
+  for (const u of left) { const s = ST.stops[u.stop], d = dist(myPos, [s[1], s[2]]); if (d < bd) { bd = d; best = u; } }
+  if (!best || bd > NEAR) { setStop(null); el.textContent = TU[v.trip] ? 'Stannar inte nära dig på resten av turen.' : 'Inga tider för den här turen just nu.'; return; }
+  const s = ST.stops[best.stop], min = Math.round((best.t - now) / 60), walk = Math.max(1, Math.round(bd / 80));
+  setStop([s[1], s[2]], i.color);
+  el.innerHTML = `<b>${min <= 0 ? 'Nu' : 'Om ' + min + ' min'}</b> (${hm(best.t)}) vid ${esc(s[0])} · ${bd < 1000 ? Math.round(bd / 10) * 10 + ' m' : (bd / 1000).toFixed(1).replace('.', ',') + ' km'}, ${walk} min att gå`;
 }
 function setFollow(on) { follow = on; $('dFollow').textContent = on ? 'Följer' : 'Följ'; $('dFollow').setAttribute('aria-pressed', on); }
 $('dClose').onclick = () => select(null);
@@ -453,12 +522,12 @@ $('locate').onclick = () => {
   if (watch != null && meMarker) { map.setView(meMarker.getLatLng(), Math.max(map.getZoom(), 14)); return; }
   let first = true;
   watch = navigator.geolocation.watchPosition(p => {
-    const ll = [p.coords.latitude, p.coords.longitude];
+    const ll = [p.coords.latitude, p.coords.longitude]; myPos = ll;
     if (!meMarker) meMarker = L.marker(ll, {icon: L.divIcon({className: '', html: '<div class="me"></div>', iconSize: [20, 20]}), interactive: false, zIndexOffset: -100}).addTo(map);
     else meMarker.setLatLng(ll);
     btn.classList.add('on');
-    if (first) { first = false; map.setView(ll, Math.max(map.getZoom(), 14)); }
-  }, () => { watch = null; btn.classList.remove('on'); note('Du kan tillåta platstjänster för Safari eller appen i Inställningar.', true); }, {enableHighAccuracy: true, maximumAge: 10000});
+    if (first) { first = false; if (selId) loadTU(); else map.setView(ll, Math.max(map.getZoom(), 14)); }
+  }, () => { watch = null; myPos = null; btn.classList.remove('on'); note('Du kan tillåta platstjänster för Safari eller appen i Inställningar.', true); }, {enableHighAccuracy: true, maximumAge: 10000});
 };
 
 /* ---------- inställningar ---------- */
