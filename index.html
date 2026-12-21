@@ -202,6 +202,7 @@ function parseFeed(buf) {
       else if (g === 5) o.ts = x;
       else if (g === 8) fields(b, x[0], x[1], (h, y) => { if (h === 1) o.vid = str(y); if (h === 2) o.label = str(y); });
     });
+    o.id = o.vid || eid; // entitetens id byts vid varje hämtning, fordonets id är stabilt
     if (o.lat != null && o.lon != null && (o.lat || o.lon)) out.push(o);
   });
   return {ts: headerTs, vehicles: out};
@@ -317,12 +318,13 @@ function badgeHtml(v, i) {
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]); }
 
-function tween(m, to) {
+function tween(m, to, id) {
   const from = m.getLatLng(); if (from.distanceTo(to) < 1) return;
-  if (document.hidden || from.distanceTo(to) > 3000) { m.setLatLng(to); return; }
+  const keep = () => { if (follow && id === selId) map.panTo(m.getLatLng(), {animate: false}); };
+  if (document.hidden || from.distanceTo(to) > 3000) { m.setLatLng(to); keep(); return; }
   const t0 = performance.now(), D = 1200;
   const step = now => { const k = Math.min(1, (now - t0) / D), e = k * (2 - k);
-    m.setLatLng([from.lat + (to[0] - from.lat) * e, from.lng + (to[1] - from.lng) * e]);
+    m.setLatLng([from.lat + (to[0] - from.lat) * e, from.lng + (to[1] - from.lng) * e]); keep();
     if (k < 1) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }
@@ -342,7 +344,7 @@ function render() {
       const m = L.marker([v.lat, v.lon], {icon: L.divIcon({className: '', html, iconSize: [34, 34], iconAnchor: [17, 17]}), keyboard: true, title: 'Linje ' + i.line});
       m.on('click', ev => { L.DomEvent.stopPropagation(ev); select(v.id); });
       m.addTo(map); rec = {m, html: ''}; markers.set(v.id, rec);
-    } else tween(rec.m, [v.lat, v.lon]);
+    } else tween(rec.m, [v.lat, v.lon], v.id);
     if (rec.html !== html + cls) { rec.m.setIcon(L.divIcon({className: '', html: html.replace('class="bus', 'class="bus' + cls), iconSize: [34, 34], iconAnchor: [17, 17]})); rec.html = html + cls; }
     rec.m.setZIndexOffset(v.id === selId ? 1000 : 0);
     rec.v = v; rec.i = i;
@@ -351,7 +353,7 @@ function render() {
   renderChips(lines);
   const shown = seen.size;
   $('count').textContent = lastOk ? `${shown} ${shown === 1 ? 'buss' : 'bussar'}${filter.size ? ' på valda linjer' : ' i trafik'}` : $('count').textContent;
-  if (selId) { const rec = markers.get(selId); if (rec) { showDetail(rec); if (follow) map.panTo(rec.m.getLatLng(), {animate: true}); } else select(null); }
+  if (selId) { const rec = markers.get(selId); if (rec) showDetail(rec); else select(null); }
 }
 
 function lineSort(a, b) { const x = parseInt(a, 10), y = parseInt(b, 10); if (!isNaN(x) && !isNaN(y) && x !== y) return x - y; if (isNaN(x) !== isNaN(y)) return isNaN(x) ? 1 : -1; return a.localeCompare(b, 'sv'); }
