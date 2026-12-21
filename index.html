@@ -483,7 +483,15 @@ if (!LS.get('krt', '')) { $('count').textContent = 'Välkommen'; openSetup(true)
 loadStatic().then(render, () => {});
 poll();
 setPanelPad();
-if ('serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (_) {} }
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  // Leta efter ny version vid varje öppning och ladda om automatiskt när den är installerad
+  const hadSW = !!navigator.serviceWorker.controller; let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js', {updateViaCache: 'none'}).then(reg => {
+    reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
+}
 </script>
 </body>
 </html>
